@@ -24,9 +24,15 @@ fail() {
   FAILED=1
 }
 
+RO_NAME=samba-test-readonly
+RO_VOLUMES="etc runit lib"
+
 cleanup() {
-  echo ">> cleanup: removing container $NAME"
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  echo ">> cleanup: removing containers $NAME $RO_NAME and their volumes"
+  docker rm -f -v "$NAME" "$RO_NAME" >/dev/null 2>&1 || true
+  for v in $RO_VOLUMES; do
+    docker volume rm -f "$RO_NAME-$v" >/dev/null 2>&1 || true
+  done
 }
 trap cleanup EXIT INT TERM
 
@@ -121,6 +127,84 @@ if docker ps --format '{{.Names}}' | grep -q "^${NAME}$"; then
     echo "ok - wrong password rejected"
   fi
 
+fi
+
+# read-only root filesystem, with the writable paths README.md lists (/tmp only
+# holds the smbclient files below). A restart must find INITIALIZED_MARKER and
+# skip initialisation: with FAIL_FAST a second initialisation exits because the
+# account already exists.
+wait_for_smbd() {
+  i=0
+  while [ "$i" -lt 30 ]; do
+    if ! docker ps --format '{{.Names}}' | grep -q "^$1$"; then
+      echo "!! container $1 is not running anymore, dumping logs:" >&2
+      docker logs "$1" >&2 2>&1 || true
+      return 1
+    fi
+    if docker exec "$1" ps aux 2>/dev/null | grep -q '[s]mbd --foreground'; then
+      return 0
+    fi
+    i=$((i + 1))
+    sleep 2
+  done
+  echo "!! smbd did not come up in $1 in time, dumping logs:" >&2
+  docker logs "$1" >&2 2>&1 || true
+  return 1
+}
+
+echo ">> (re)starting container $RO_NAME with a read-only root filesystem"
+docker rm -f -v "$RO_NAME" >/dev/null 2>&1 || true
+docker run -d --name "$RO_NAME" --read-only \
+  -v "$RO_NAME-etc:/etc" \
+  -v "$RO_NAME-runit:/container/config/runit" \
+  -v "$RO_NAME-lib:/var/lib/samba" \
+  --tmpfs /var/cache/samba --tmpfs /var/log/samba --tmpfs /run \
+  --tmpfs /tmp \
+  -e INITIALIZED_MARKER=/etc/.initialized \
+  -e FAIL_FAST=1 \
+  -e ACCOUNT_${SMB_USER}=${SMB_PASS} \
+  -e SAMBA_VOLUME_CONFIG_testshare="[${SHARE}]; path=${SHARE_PATH}; valid users = ${SMB_USER}; guest ok = no; read only = no; browseable = yes" \
+  "$IMAGE"
+
+if wait_for_smbd "$RO_NAME"; then
+  echo "ok - smbd running with a read-only root filesystem"
+
+  if docker exec "$RO_NAME" touch /read-only-probe 2>/dev/null; then
+    fail "root filesystem of $RO_NAME is writable"
+  else
+    echo "ok - root filesystem is read-only"
+  fi
+
+  # /shares is a VOLUME in the Dockerfile, so it stays writable
+  if docker exec "$RO_NAME" sh -c "
+      set -e
+      mkdir -p '${SHARE_PATH}' && chown ${SMB_USER} '${SHARE_PATH}'
+      echo 'samba-readonly-payload' > /tmp/payload.txt
+      smbclient //127.0.0.1/${SHARE} -U '${SMB_USER}%${SMB_PASS}' -c 'put /tmp/payload.txt uploaded.txt'
+    "; then
+    echo "ok - authenticated SMB write with a read-only root filesystem"
+  else
+    fail "authenticated SMB write with a read-only root filesystem failed"
+  fi
+
+  echo ">> restarting $RO_NAME"
+  docker restart "$RO_NAME" >/dev/null
+  if wait_for_smbd "$RO_NAME"; then
+    echo "ok - smbd running after a restart with a read-only root filesystem"
+    if docker exec "$RO_NAME" sh -c "
+        set -e
+        smbclient //127.0.0.1/${SHARE} -U '${SMB_USER}%${SMB_PASS}' -c 'get uploaded.txt /tmp/downloaded.txt'
+        grep -qx 'samba-readonly-payload' /tmp/downloaded.txt
+      "; then
+      echo "ok - authenticated SMB read after the restart"
+    else
+      fail "authenticated SMB read after the restart failed"
+    fi
+  else
+    fail "smbd did not come back after a restart with a read-only root filesystem"
+  fi
+else
+  fail "smbd did not start with a read-only root filesystem"
 fi
 
 echo

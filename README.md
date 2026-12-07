@@ -204,6 +204,11 @@ If you experience Problems, take a look at this file: [TROUBLESHOOTING.md](TROUB
     * _optional_ currently only fails fast if there are conflicts/errors during user/group creation
     * default not set - set to any value to enable
 
+* __INITIALIZED\_MARKER__
+    * _optional_ file the entrypoint creates after the first initialisation - while it exists, a restarted container skips initialisation
+    * _default:_ `/.initialized`
+    * set it to a path on a writable volume when the root filesystem is read-only (see _Read-only root filesystem_ below)
+
 * __AVAHI\_NAME__
     * _optional_ name of avahi samba service
     * _default:_ _hostname_
@@ -264,6 +269,14 @@ If you experience Problems, take a look at this file: [TROUBLESHOOTING.md](TROUB
     * mount your avahi service folder e.g. `/etc/avahi/services/` to this spot
     * the container now maintains the service file `samba.service` for you - __it will be overwritten!__
     * when mounted, the internal avahi daemon will be disabled
+
+### Read-only root filesystem
+
+The container can run with a read-only root filesystem (`docker run --read-only`, `readOnlyRootFilesystem: true` in Kubernetes) if these paths are writable:
+
+* `/etc`, `/container/config/runit` and `/var/lib/samba` - start them with the image's content (a new named Docker volume is filled from the image, in Kubernetes copy the files into an `emptyDir` from an init container)
+* `/var/cache/samba`, `/var/log/samba` and `/run` - can start empty
+* `INITIALIZED_MARKER` - point it at a file on the same volume as `/etc`, e.g. `/etc/.initialized`, so the marker and the accounts the initialisation wrote are kept and lost together
 
 
 ## Some helpful indepth informations about TimeMachine and Avahi / Zeroconf 
