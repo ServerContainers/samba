@@ -24,7 +24,7 @@ EOF
 rm -rf /var/run/* 2>/dev/null >/dev/null
 mkdir /run/samba /var/run/samba
 
-INITALIZED="/.initialized"
+INITALIZED="${INITIALIZED_MARKER:-/.initialized}"
 
 if [ ! -f "$INITALIZED" ]; then
   echo ">> CONTAINER: starting initialisation"
