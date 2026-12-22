@@ -86,14 +86,20 @@ jobs:
         run: |
           ./build.sh version-check && echo "tag=true" >> $GITHUB_OUTPUT || echo "tag=false" >> $GITHUB_OUTPUT
 
+      # every image gets its versioned tag AND its latest tag in the same push,
+      # otherwise the variant *-latest tags never move (issue #183)
       - name: Extract Docker Version Tag
         if: ${{ steps.docker_version_check.outputs.tag == 'true' }}
         id: docker_version_tag
         run: |
-          ./get-version.sh $(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:" | tr '[:upper:]' '[:lower:]') | sed 's/^/tag=/g' >> $GITHUB_OUTPUT
-          ./get-version.sh $(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:smbd-only-" | tr '[:upper:]' '[:lower:]') | sed 's/^/smbd_only_tag=/g' >> $GITHUB_OUTPUT
-          ./get-version.sh $(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:smbd-avahi-" | tr '[:upper:]' '[:lower:]') | sed 's/^/smbd_avahi_tag=/g' >> $GITHUB_OUTPUT
-          ./get-version.sh $(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:smbd-wsdd2-" | tr '[:upper:]' '[:lower:]') | sed 's/^/smbd_wsdd2_tag=/g' >> $GITHUB_OUTPUT
+          IMG=$(echo "${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}" | tr '[:upper:]' '[:lower:]')
+          VERSION=$(./get-version.sh --raw)
+          [ -z "$VERSION" ] && echo "error - could not determine version" && exit 1
+          echo "img=$IMG" >> $GITHUB_OUTPUT
+          echo "tag=$IMG:$VERSION,$IMG:latest" >> $GITHUB_OUTPUT
+          echo "smbd_only_tag=$IMG:smbd-only-$VERSION,$IMG:smbd-only-latest" >> $GITHUB_OUTPUT
+          echo "smbd_avahi_tag=$IMG:smbd-avahi-$VERSION,$IMG:smbd-avahi-latest" >> $GITHUB_OUTPUT
+          echo "smbd_wsdd2_tag=$IMG:smbd-wsdd2-$VERSION,$IMG:smbd-wsdd2-latest" >> $GITHUB_OUTPUT
 
       # Build and push Docker image with Buildx (don't push on PR)
       # https://github.com/docker/build-push-action
@@ -112,7 +118,7 @@ jobs:
 
       - name: Sign the published Docker image
         if: ${{ (steps.docker_version_check.outputs.tag == 'true') && (github.event_name != 'pull_request') }}
-        run: echo "${{ steps.meta.outputs.tags }}" | xargs -I {} cosign sign --yes {}@${{ steps.build-and-push.outputs.digest }}
+        run: cosign sign --yes "${{ steps.docker_version_tag.outputs.img }}@${{ steps.build-and-push.outputs.digest }}"
 
 
       - name: Prepare Docker variations
@@ -135,7 +141,7 @@ jobs:
 
       - name: Sign the published Docker image - smbd-only
         if: ${{ (steps.docker_version_check.outputs.tag == 'true') && (github.event_name != 'pull_request') }}
-        run: echo "${{ steps.meta.outputs.tags }}" | xargs -I {} cosign sign --yes {}@${{ steps.build-and-push-smbd-only.outputs.digest }}
+        run: cosign sign --yes "${{ steps.docker_version_tag.outputs.img }}@${{ steps.build-and-push-smbd-only.outputs.digest }}"
 
 
       - name: Build and push Docker image - smbd-avahi
@@ -153,7 +159,7 @@ jobs:
 
       - name: Sign the published Docker image - smbd-avahi
         if: ${{ (steps.docker_version_check.outputs.tag == 'true') && (github.event_name != 'pull_request') }}
-        run: echo "${{ steps.meta.outputs.tags }}" | xargs -I {} cosign sign --yes {}@${{ steps.build-and-push-smbd-avahi.outputs.digest }}
+        run: cosign sign --yes "${{ steps.docker_version_tag.outputs.img }}@${{ steps.build-and-push-smbd-avahi.outputs.digest }}"
 
 
       - name: Build and push Docker image - smbd-wsdd2
@@ -171,4 +177,4 @@ jobs:
 
       - name: Sign the published Docker image - smbd-wsdd2
         if: ${{ (steps.docker_version_check.outputs.tag == 'true') && (github.event_name != 'pull_request') }}
-        run: echo "${{ steps.meta.outputs.tags }}" | xargs -I {} cosign sign --yes {}@${{ steps.build-and-push-smbd-wsdd2.outputs.digest }}
+        run: cosign sign --yes "${{ steps.docker_version_tag.outputs.img }}@${{ steps.build-and-push-smbd-wsdd2.outputs.digest }}"

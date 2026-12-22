@@ -50,6 +50,10 @@ _all of those variants are automatically build and generated in one go_
 
 ## Changelogs
 
+* 2026-12-22
+    * fixed `smbd-only-latest`, `smbd-avahi-latest` and `smbd-wsdd2-latest` not being updated - closes issue #183
+    * variant images are now signed with their own digest
+    * added an IPv6 share listing check to the `smbd` test
 * 2026-07-11
     * added a functional `smbd` test and gated the build on it - images only publish if the test passes
     * `build.sh` now honors an optional `BUILDX_MULTI` env to pick a specific buildx builder
