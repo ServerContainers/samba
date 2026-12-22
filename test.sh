@@ -11,6 +11,7 @@ set -eu
 
 IMAGE=samba-test
 NAME=samba-test-run
+NET6=samba-test-net6
 
 # credentials + share used for the whole test (configured via env only)
 SMB_USER=tester
@@ -27,6 +28,7 @@ fail() {
 cleanup() {
   echo ">> cleanup: removing container $NAME"
   docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker network rm "$NET6" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT INT TERM
 
@@ -119,6 +121,26 @@ if docker ps --format '{{.Names}}' | grep -q "^${NAME}$"; then
     fail "smbd accepted a wrong password (auth not enforced)"
   else
     echo "ok - wrong password rejected"
+  fi
+
+  # macOS prefers IPv6 when avahi publishes AAAA records - if smbd rejects
+  # IPv6 connections the server "looks broken" on Macs while IPv4 keeps
+  # working. must use a non-loopback address: samba always allows localhost,
+  # so ::1 would pass even with a broken (v4-only) 'hosts allow'.
+  echo ">> assert: share listing works over non-loopback IPv6"
+  docker network rm "$NET6" >/dev/null 2>&1 || true
+  if docker network create --ipv6 --subnet fd00:53:a1ba::/64 "$NET6" >/dev/null 2>&1; then
+    docker network connect "$NET6" "$NAME"
+    V6ADDR=$(docker inspect "$NAME" --format "{{(index .NetworkSettings.Networks \"$NET6\").GlobalIPv6Address}}")
+    LISTING6=$(docker run --rm --network "$NET6" "$IMAGE" timeout 20 smbclient -L "//$V6ADDR" -U "${SMB_USER}%${SMB_PASS}" 2>/dev/null || true)
+    if echo "$LISTING6" | grep -qw "${SHARE}"; then
+      echo "ok - share '${SHARE}' listed over IPv6 ($V6ADDR)"
+    else
+      echo "$LISTING6" >&2
+      fail "share '${SHARE}' not listed over IPv6 (SMB negotiate/browse over IPv6 failed)"
+    fi
+  else
+    fail "could not create an IPv6 docker network (needed for the IPv6 test)"
   fi
 
 fi
